@@ -1459,6 +1459,45 @@ let
       expr = failedAssertions prunedElectrs;
       expected = [ "electrs does not support bitcoind pruning." ];
     };
+    # rbitcoin syncs the deployment's network, and so does mempool on it.
+    # Every network bitcoind accepts, so a new one fails here until rbitcoin's
+    # module supports it.
+    testRbitcoinFollowsDeploymentNetwork = let
+      networks = base.options.services.bitcoind.network.type.functor.payload.values;
+      onRbitcoin = network: let
+        config = evaluate {
+          services.bitcoind.network = network;
+          services.mempool = { enable = true; electrumServer = "rbitcoin"; };
+        };
+      in {
+        inherit (config.services.rbitcoin) network port;
+        rpcPort = config.services.rbitcoin.rpc.port;
+        mempool = config.services.mempool.settings.MEMPOOL.NETWORK;
+        failedAssertions = failedAssertions config;
+      };
+    in {
+      expr = map onRbitcoin networks;
+      expected = map (network: {
+        inherit network;
+        port = { mainnet = 8333; regtest = 18444; signet = 38333; testnet4 = 48333; }.${network};
+        rpcPort = { mainnet = 8332; regtest = 18443; signet = 38332; testnet4 = 48332; }.${network};
+        mempool = network;
+        failedAssertions = [];
+      }) networks;
+    };
+    testMempoolRejectsRbitcoinOnAnotherNetwork = {
+      expr = failedAssertions (evaluate {
+        services.bitcoind.network = "signet";
+        services.mempool = { enable = true; electrumServer = "rbitcoin"; };
+        services.rbitcoin.network = "mainnet";
+      });
+      expected = [ ''
+        services.mempool with electrumServer = "rbitcoin" shows rbitcoin's chain as
+        services.bitcoind.network (signet), but services.rbitcoin.network
+        is mainnet. Unset services.rbitcoin.network, which defaults to
+        services.bitcoind.network.
+      '' ];
+    };
     testLightningRejectsPortCollision = {
       expr = map (lib.hasInfix "LND and clightning can't both bind")
         (failedAssertions conflictingLightning);
